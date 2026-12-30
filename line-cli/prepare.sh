@@ -20,7 +20,8 @@ insert() { # file, exact line, text to put after it
 }
 tab=$(printf '\t')
 insert internal/session/manager.go "${tab}DownloadAlbumPreview(context.Context, string, string, string) ([]byte, error)" \
-"${tab}AlbumPhotos(ctx context.Context, mid, chatID, albumID, cursor string) ([]line.AlbumPhoto, string, error)
+"${tab}Albums(ctx context.Context, mid, cursor string) ([]line.Album, string, error)
+${tab}AlbumPhotos(ctx context.Context, mid, chatID, albumID, cursor string) ([]line.AlbumPhoto, string, error)
 ${tab}DownloadAlbumPhotoTo(ctx context.Context, w io.Writer, chatID, albumID, oid, sid string, thumb bool, limit int64) error"
 insert internal/cli/cli.go "${tab}${tab}return a.downloadCommand(args[1:])" \
 "${tab}case \"album\":

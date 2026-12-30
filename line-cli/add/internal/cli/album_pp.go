@@ -2,6 +2,7 @@ package cli
 
 // Added by Person Pro (not part of upstream LINE CLI). Read only.
 //
+//	line album --list [--cursor C]                                  one page of every album this account can see
 //	line album CHAT_ID --album ID [--cursor C]                      one page of photos, as JSON
 //	line album CHAT_ID --album ID --item OID[:v]... --output-dir D  save them as D/OID, one JSON line per item
 //	                                                 [--thumb]      small stills instead of the originals
@@ -41,8 +42,9 @@ type albumPhotoJSON struct {
 
 func (a *App) albumCommand(args []string) error {
 	invalid := func(message string) error { return fault.New("invalid_arguments", "validation", message, nil) }
-	if len(args) == 0 || !strings.HasPrefix(args[0], "c") {
-		return invalid("album needs a full group chat ID")
+	list := len(args) > 0 && args[0] == "--list"
+	if len(args) == 0 || (!list && !strings.HasPrefix(args[0], "c") && !strings.HasPrefix(args[0], "u") && !strings.HasPrefix(args[0], "r")) {
+		return invalid("album needs a full chat ID, or --list")
 	}
 	chat := args[0]
 	fs := newFlagSet("album")
@@ -56,7 +58,10 @@ func (a *App) albumCommand(args []string) error {
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return invalid("invalid album arguments")
 	}
-	if *album == "" || (len(items) == 0) != (*dir == "") || len(items) > maxAlbumItems {
+	if list && (*album != "" || *dir != "" || len(items) != 0) {
+		return invalid("album --list takes only --cursor")
+	}
+	if !list && *album == "" || (len(items) == 0) != (*dir == "") || len(items) > maxAlbumItems {
 		return invalid("album needs --album, and --item together with --output-dir")
 	}
 	restore, err := a.commandDeadline(*timeout)
@@ -70,6 +75,9 @@ func (a *App) albumCommand(args []string) error {
 	}
 	defer unlock()
 	ctx := a.loginContext()
+	if list {
+		return a.albumList(ctx, *cursor)
+	}
 	if len(items) == 0 {
 		return a.albumPage(ctx, chat, *album, *cursor)
 	}
@@ -98,6 +106,40 @@ func (a *App) albumCommand(args []string) error {
 		}
 	}
 	return nil
+}
+
+type albumJSON struct {
+	ID        string `json:"id"`
+	Chat      string `json:"chat"`
+	Title     string `json:"title"`
+	Photos    int    `json:"photos"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+func (a *App) albumList(ctx context.Context, cursor string) error {
+	var albums []line.Album
+	var next string
+	err := a.Manager.DoContext(ctx, func(api session.API) error {
+		me, err := api.GetProfileContext(ctx)
+		if err != nil {
+			return err
+		}
+		albums, next, err = api.Albums(ctx, me.Mid, cursor)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	rows := make([]albumJSON, 0, len(albums))
+	for _, x := range albums {
+		rows = append(rows, albumJSON{x.ID, x.ChatID, x.Title, x.Photos, x.CreateTime, x.UpdateTime})
+	}
+	return a.json(struct {
+		SchemaVersion int         `json:"schema_version"`
+		Albums        []albumJSON `json:"albums"`
+		NextCursor    string      `json:"next_cursor"`
+	}{1, rows, next})
 }
 
 func (a *App) albumPage(ctx context.Context, chat, album, cursor string) error {

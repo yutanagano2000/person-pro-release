@@ -1,7 +1,7 @@
 package line
 
 // Added by Person Pro (not part of upstream LINE CLI): read the photos of a
-// group album. Read only — nothing here creates, changes, or deletes albums.
+// album, and list the albums. Read only — nothing here creates, changes, or deletes albums.
 // The request shape follows LINEJS (MIT), packages/linejs/base/service/moa.
 
 import (
@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 const (
@@ -53,6 +54,79 @@ func (c *Client) albumRequest(ctx context.Context, path, accept string) (*http.R
 		req.Header.Set("x-line-access", c.AccessToken)
 	}
 	return req, nil
+}
+
+// Album is one album the signed-in account can see. ChatID is a group ID, or
+// the other person's ID for a one-to-one chat.
+type Album struct {
+	ID, ChatID, Title string
+	Photos            int
+	CreateTime        int64
+	UpdateTime        int64
+}
+
+// Albums returns one page of every album the account can see, newest first,
+// and the next cursor (empty on the last page).
+func (c *Client) Albums(ctx context.Context, mid, cursor string) ([]Album, string, error) {
+	if mid == "" || !isHeaderSafeToken(mid) {
+		return nil, "", errors.New("invalid album arguments")
+	}
+	q := url.Values{"cursor": {cursor}, "orderBy": {"createTimeDesc"}, "include": {""}}
+	req, err := c.albumRequest(ctx, "/ext/album/moa/v2/albums?"+q.Encode(), "application/json")
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	req.Header.Set("X-Line-Mid", mid)
+	resp, err := doLINERequest(c.HTTPClient, req)
+	if err != nil {
+		return nil, "", requestFailure("transport", err)
+	}
+	body, err := readResponseBody(resp, maxAlbumListBytes)
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", &ResponseError{Status: resp.StatusCode}
+	}
+	if err != nil {
+		return nil, "", requestFailure("response_read", err)
+	}
+	var page struct {
+		Code   int `json:"code"`
+		Result struct {
+			Albums []struct {
+				ID         json.RawMessage `json:"albumId"`
+				ChatID     string          `json:"chatId"`
+				Title      string          `json:"title"`
+				Photos     int             `json:"photoCount"`
+				CreateTime int64           `json:"createTime"`
+				UpdateTime int64           `json:"updateTime"`
+			} `json:"albums"`
+			Cursor     string `json:"cursor"`
+			NextCursor string `json:"nextCursor"`
+			HasMore    *bool  `json:"hasMore"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, "", requestFailure("response_decode", errors.New("album list is not the expected JSON"))
+	}
+	if page.Code != 0 {
+		return nil, "", fmt.Errorf("album list refused (code %d)", page.Code)
+	}
+	albums := make([]Album, 0, len(page.Result.Albums))
+	for _, a := range page.Result.Albums {
+		id := strings.Trim(string(a.ID), `"`) // a number or a string
+		if id == "" || validateAlbumPreviewInputs("x", a.ChatID, id) != nil {
+			continue
+		}
+		albums = append(albums, Album{ID: id, ChatID: a.ChatID, Title: a.Title, Photos: a.Photos, CreateTime: a.CreateTime, UpdateTime: a.UpdateTime})
+	}
+	next := page.Result.NextCursor
+	if next == "" && page.Result.Cursor != cursor {
+		next = page.Result.Cursor
+	}
+	if next == cursor || len(page.Result.Albums) == 0 || (page.Result.HasMore != nil && !*page.Result.HasMore) {
+		next = ""
+	}
+	return albums, next, nil
 }
 
 // AlbumPhotos returns one page of an album, newest first, and the next cursor
