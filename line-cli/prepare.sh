@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fetch upstream LINE CLI at a pinned commit and add the read-only album and note commands.
+# Fetch upstream LINE CLI at a pinned commit and add the album, note, and media commands.
 # usage: prepare.sh DEST
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -14,10 +14,18 @@ cp "$here/add/pkg/line/album_pp.go" pkg/line/
 cp "$here/add/internal/cli/album_pp.go" internal/cli/
 cp "$here/add/pkg/line/note_pp.go" pkg/line/
 cp "$here/add/internal/cli/note_pp.go" internal/cli/
+cp "$here/add/internal/messaging/media_pp.go" internal/messaging/
+cp "$here/add/internal/messaging/media_pp_test.go" internal/messaging/
+cp "$here/add/internal/cli/media_pp.go" internal/cli/
 # Each edit must match exactly once; a changed upstream stops the build.
 insert() { # file, exact line, text to put after it
   [ "$(grep -cxF -- "$2" "$1")" = 1 ] || { echo "prepare: $1 changed upstream" >&2; exit 1; }
   L=$2 T=$3 awk '{ print } $0 == ENVIRON["L"] { print ENVIRON["T"] }' "$1" > "$1.new"
+  mv "$1.new" "$1"
+}
+swap() { # file, exact line, text to put in its place
+  [ "$(grep -cxF -- "$2" "$1")" = 1 ] || { echo "prepare: $1 changed upstream" >&2; exit 1; }
+  L=$2 T=$3 awk '$0 == ENVIRON["L"] { print ENVIRON["T"]; next } { print }' "$1" > "$1.new"
   mv "$1.new" "$1"
 }
 tab=$(printf '\t')
@@ -30,9 +38,11 @@ insert internal/cli/cli.go "${tab}${tab}return a.downloadCommand(args[1:])" \
 "${tab}case \"album\":
 ${tab}${tab}return a.albumCommand(args[1:])
 ${tab}case \"note\":
-${tab}${tab}return a.noteCommand(args[1:])"
+${tab}${tab}return a.noteCommand(args[1:])
+${tab}case \"media\":
+${tab}${tab}return a.mediaCommand(args[1:])"
 [ "$(grep -c '"messages", "send", "download", "read", "react", "unsend", "auth":' internal/cli/errors.go)" = 1 ]
-sed 's/"messages", "send", "download", "read", "react", "unsend", "auth":/"messages", "send", "download", "album", "note", "read", "react", "unsend", "auth":/' internal/cli/errors.go > errors.new
+sed 's/"messages", "send", "download", "read", "react", "unsend", "auth":/"messages", "send", "download", "album", "note", "media", "read", "react", "unsend", "auth":/' internal/cli/errors.go > errors.new
 mv errors.new internal/cli/errors.go
 # chats --details also says whether the account turned a chat's notifications off.
 insert pkg/line/legy_schema.thrift "    37: string picturePath;" "    36: i64 settings;"
@@ -47,3 +57,27 @@ insert internal/cli/chats.go "${tab}${tab}chats[i].Name = names[chats[i].ID]" "$
 insert internal/cli/details.go "${tab}UpdatedAt   *int64       \`json:\"updated_at\"\`" "${tab}Muted       bool         \`json:\"muted\"\`"
 insert internal/cli/details.go "${tab}${tab}row := detailedChat{namedIdentity: identity(c.ID, c.Name, \"unavailable\"), Type: c.Type}" "${tab}${tab}row.Muted = c.Muted"
 gofmt -w pkg/line/structs.go
+# media sends photos and videos as such in Letter Sealing chats; send --image keeps refusing them.
+swap internal/cli/errors.go "${tab}if command == \"send\" || command == \"read\" || command == \"react\" || command == \"unsend\" {" \
+"${tab}if command == \"send\" || command == \"media\" || command == \"read\" || command == \"react\" || command == \"unsend\" {"
+insert internal/messaging/images.go "${tab}width, height int" "${tab}native, video bool
+${tab}durationMS int64"
+swap internal/messaging/images.go "${tab}return nil, encryptedImageUnavailable()" \
+"${tab}if img.native {
+${tab}${tab}return c.uploadMedia(ctx, img, metadata, op)
+${tab}}
+${tab}return nil, encryptedImageUnavailable()"
+f=internal/messaging/client.go
+swap $f "${tab}} else if err := file.Validate(); err != nil {" "${tab}} else if err := validateSend(file, image); err != nil {"
+insert $f "${tab}${tab}${tab}flowType, mediaName = \"1\", \"image\"" "${tab}${tab}${tab}if image.video {
+${tab}${tab}${tab}${tab}flowType, mediaName = \"2\", \"video\"
+${tab}${tab}${tab}}"
+swap $f "${tab}if image != nil && !plain {" "${tab}if image != nil && !plain && !image.native {"
+insert $f "${tab}${tab}${tab}contentType = 1" "${tab}${tab}${tab}if image.video {
+${tab}${tab}${tab}${tab}contentType = 2
+${tab}${tab}${tab}}"
+swap $f "${tab}stage = \"persist_sequence\"" "${tab}if plain && image != nil && image.video {
+${tab}${tab}return nil, plainVideoUnavailable()
+${tab}}
+${tab}stage = \"persist_sequence\""
+gofmt -w internal/messaging/images.go
