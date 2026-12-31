@@ -67,4 +67,4 @@ jobs:
           sha256sum line-*.tar.gz > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" line-*.tar.gz SHA256SUMS.txt -R "$GITHUB_REPOSITORY" --latest=false \
             --title "LINE CLI ${GITHUB_REF_NAME#line-cli-}" \
-            --notes "LINE CLI v0.9.1 (https://github.com/kongesque/line-cli, MIT) with read-only album and note commands. Not an official LINE product."
+            --notes "LINE CLI v0.9.1 (https://github.com/kongesque/line-cli, MIT) with read-only album and note commands, and a command that sends photos and videos. Not an official LINE product."
