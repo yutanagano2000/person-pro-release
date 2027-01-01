@@ -17,6 +17,7 @@ cp "$here/add/internal/cli/note_pp.go" internal/cli/
 cp "$here/add/internal/messaging/media_pp.go" internal/messaging/
 cp "$here/add/internal/messaging/media_pp_test.go" internal/messaging/
 cp "$here/add/internal/cli/media_pp.go" internal/cli/
+cp "$here/add/internal/cli/picture_pp.go" internal/cli/
 # Each edit must match exactly once; a changed upstream stops the build.
 insert() { # file, exact line, text to put after it
   [ "$(grep -cxF -- "$2" "$1")" = 1 ] || { echo "prepare: $1 changed upstream" >&2; exit 1; }
@@ -81,3 +82,17 @@ ${tab}${tab}return nil, plainVideoUnavailable()
 ${tab}}
 ${tab}stage = \"persist_sequence\""
 gofmt -w internal/messaging/images.go
+# chats --details and messages --details also say where each profile picture is.
+insert internal/cli/cli.go "type App struct {" "${tab}pictures map[string]string"
+insert internal/cli/chats.go "${tab}${tab}${tab}names[id] = wrapper.Contact.EffectiveDisplayName()" \
+"${tab}${tab}${tab}a.keepPicture(id, wrapper.Contact.PicturePath)"
+insert internal/cli/chats.go "${tab}${tab}${tab}names[id] = contact.EffectiveDisplayName()" "${tab}${tab}${tab}a.keepPicture(id, contact.PicturePath)"
+insert internal/cli/chats.go "${tab}${tab}${tab}names[chat.ChatMid] = chat.ChatName" "${tab}${tab}${tab}a.keepPicture(chat.ChatMid, chat.PicturePath)"
+insert internal/cli/details.go "${tab}${tab}${tab}${tab}names[id] = wrapper.Contact.EffectiveDisplayName()" \
+"${tab}${tab}${tab}${tab}a.keepPicture(id, wrapper.Contact.PicturePath)"
+insert internal/cli/details.go "${tab}${tab}${tab}names[id] = contact.EffectiveDisplayName()" "${tab}${tab}${tab}a.keepPicture(id, contact.PicturePath)"
+insert internal/cli/details.go "${tab}NameStatus string  \`json:\"name_status\"\`" "${tab}Picture    string  \`json:\"picture,omitempty\"\`"
+insert internal/cli/details.go "${tab}${tab}row.Muted = c.Muted" "${tab}${tab}row.namedIdentity = a.pictured(row.namedIdentity)"
+swap internal/cli/details.go "${tab}${tab}result.Messages = append(result.Messages, detailedMessage{Message: copy, ChatID: m.ChatID, Sender: identity(m.From, names[m.From], status), Content: m.Content})" \
+"${tab}${tab}result.Messages = append(result.Messages, detailedMessage{Message: copy, ChatID: m.ChatID, Sender: a.pictured(identity(m.From, names[m.From], status)), Content: m.Content})"
+gofmt -w internal/cli/cli.go internal/cli/details.go
